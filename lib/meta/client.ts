@@ -970,7 +970,9 @@ export async function subscribeInstagramAccountToWebhooks(
         Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify({
-        subscribed_fields: ["comments", "messages"],
+        // messaging_postbacks carries DM button taps (opening DM, follow gate);
+        // without it the tap never reaches the webhook and the link is never sent.
+        subscribed_fields: ["comments", "messages", "messaging_postbacks"],
       }),
     }
   );
@@ -1002,4 +1004,139 @@ export async function debugToken(inputToken: string, accessToken: string) {
   url.searchParams.set("access_token", accessToken);
   const response = await fetch(url.toString());
   return handleResponse(response);
+}
+
+// ── Content publishing ─────────────────────────────────────────────────────
+// Instagram publishes in two steps: create a media container from a public
+// URL, wait until Meta has fetched and processed it, then publish it. Needs
+// the publish permission (instagram_business_content_publish, or
+// instagram_content_publish in a Unified login configuration).
+
+export type ContainerStatus =
+  | "IN_PROGRESS"
+  | "FINISHED"
+  | "ERROR"
+  | "EXPIRED"
+  | "PUBLISHED";
+
+async function postGraphForm<T>(
+  url: string,
+  auth: MetaAuth,
+  params: Record<string, string | undefined>
+): Promise<T> {
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) body.set(key, value);
+  }
+  // The token goes in the body so it never ends up in a logged URL.
+  body.set("access_token", tokenOf(auth));
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+  return handleResponse<T>(response);
+}
+
+export async function createReelContainer(
+  auth: MetaAuth,
+  igUserId: string,
+  input: { videoUrl: string; caption?: string; coverUrl?: string; shareToFeed?: boolean }
+): Promise<{ id: string }> {
+  const node = instagramNode(auth, igUserId);
+  return postGraphForm(`${instagramGraphBase(auth)}/${node}/media`, auth, {
+    media_type: "REELS",
+    video_url: input.videoUrl,
+    caption: input.caption,
+    cover_url: input.coverUrl,
+    share_to_feed: String(input.shareToFeed ?? true),
+  });
+}
+
+export async function createImageContainer(
+  auth: MetaAuth,
+  igUserId: string,
+  input: { imageUrl: string; caption?: string; isCarouselItem?: boolean }
+): Promise<{ id: string }> {
+  const node = instagramNode(auth, igUserId);
+  return postGraphForm(`${instagramGraphBase(auth)}/${node}/media`, auth, {
+    image_url: input.imageUrl,
+    // A carousel item carries no caption; the carousel itself does.
+    caption: input.isCarouselItem ? undefined : input.caption,
+    is_carousel_item: input.isCarouselItem ? "true" : undefined,
+  });
+}
+
+export async function createCarouselContainer(
+  auth: MetaAuth,
+  igUserId: string,
+  input: { children: string[]; caption?: string }
+): Promise<{ id: string }> {
+  if (input.children.length < 2 || input.children.length > 10) {
+    throw new Error("A carousel needs 2 to 10 items");
+  }
+  const node = instagramNode(auth, igUserId);
+  return postGraphForm(`${instagramGraphBase(auth)}/${node}/media`, auth, {
+    media_type: "CAROUSEL",
+    children: input.children.join(","),
+    caption: input.caption,
+  });
+}
+
+export async function getContainerStatus(
+  auth: MetaAuth,
+  containerId: string
+): Promise<{ id: string; status_code: ContainerStatus; status?: string }> {
+  const url = new URL(`${instagramGraphBase(auth)}/${containerId}`);
+  url.searchParams.set("fields", "id,status_code,status");
+  url.searchParams.set("access_token", tokenOf(auth));
+  return handleResponse(await fetch(url.toString()));
+}
+
+/**
+ * Poll a container until Meta has processed it. Resolves on FINISHED and
+ * throws on ERROR, EXPIRED or timeout. A video can take a minute or more.
+ */
+export async function waitForContainer(
+  auth: MetaAuth,
+  containerId: string,
+  {
+    timeoutMs = 10 * 60_000,
+    intervalMs = 5_000,
+    sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+  }: { timeoutMs?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> } = {}
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { status_code, status } = await getContainerStatus(auth, containerId);
+    if (status_code === "FINISHED" || status_code === "PUBLISHED") return;
+    if (status_code === "ERROR" || status_code === "EXPIRED") {
+      throw new Error(`Container ${containerId} ${status_code}: ${status ?? "no detail"}`);
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`Container ${containerId} still ${status_code} after ${timeoutMs} ms`);
+    }
+    await sleep(intervalMs);
+  }
+}
+
+export async function publishContainer(
+  auth: MetaAuth,
+  igUserId: string,
+  creationId: string
+): Promise<{ id: string }> {
+  const node = instagramNode(auth, igUserId);
+  return postGraphForm(`${instagramGraphBase(auth)}/${node}/media_publish`, auth, {
+    creation_id: creationId,
+  });
+}
+
+export async function getMediaPermalink(
+  auth: MetaAuth,
+  mediaId: string
+): Promise<{ id: string; permalink: string }> {
+  const url = new URL(`${instagramGraphBase(auth)}/${mediaId}`);
+  url.searchParams.set("fields", "id,permalink");
+  url.searchParams.set("access_token", tokenOf(auth));
+  return handleResponse(await fetch(url.toString()));
 }

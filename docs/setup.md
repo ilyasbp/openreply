@@ -216,9 +216,9 @@ Still in the Instagram product, find the Configure webhooks step.
 - Callback URL: `https://your-app.vercel.app/api/webhook`
 - Verify token: the value of `WEBHOOK_VERIFY_TOKEN` from your environment
 - Click Verify and save. It should succeed immediately, because the app answers Meta's verification challenge. If the button is greyed out, click into the verify-token field and paste the token again; editing the callback URL often clears it.
-- Subscribe to the `comments` field, and to `messages` as well.
+- Subscribe to the `comments`, `messages` and `messaging_postbacks` fields.
 
-Both fields matter. `comments` carries comment-to-DM, which is what most people come here for. `messages` carries inbound DMs and Story replies, which is what a campaign's "also reply when someone DMs these words" toggle runs on. Subscribe to `comments` alone and that toggle looks enabled but never fires, because the events it needs are never delivered.
+All three fields matter. `comments` carries comment-to-DM, which is what most people come here for. `messages` carries inbound DMs and Story replies, which is what a campaign's "also reply when someone DMs these words" toggle runs on. `messaging_postbacks` carries DM button taps, which the opening DM and the follow gate run on. Leave a field out and the feature that needs it looks enabled but never fires: without `messaging_postbacks` the first DM arrives, the commenter taps its button, and nothing comes back.
 
 To test delivery without a real comment, click Test next to `comments`, then click Send to My Server. This is a two-step control. Clicking Test only previews the sample payload; the second button is what actually POSTs it to your endpoint. After sending, a row should appear in your `WebhookEvent` table.
 
@@ -256,7 +256,7 @@ Accounts connected earlier through Instagram Login keep working. Each account re
    | `FACEBOOK_APP_SECRET` | App settings, Basic, App secret. It also verifies the webhook signatures. |
 
    `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` are not used for Unified login. Keep them if this deployment also has accounts connected through Instagram Login.
-5. **Configure the webhook** on the API setup with Unified login tab. Use the same callback URL, verify token and fields as Step 8 (`comments` and `messages`). OpenReply subscribes each account it connects.
+5. **Configure the webhook** on the API setup with Unified login tab. Use the same callback URL, verify token and fields as Step 8 (`comments`, `messages` and `messaging_postbacks`). OpenReply subscribes each account it connects.
 6. **Add testers.** Until App Review, only accounts with a role on the app can connect. Invite your Instagram account from Generate access tokens, Add account, and accept the invite in Instagram as in Step 6.
 
 When someone clicks Connect Instagram, they choose their business portfolio and Instagram accounts in Meta's dialog. One login can grant several accounts, and OpenReply connects each one the workspace is allowed to add. The configuration decides when the token expires, and Settings shows that date. OpenReply cannot refresh a Unified login token, so connect the account again before that date. A token that never expires shows "not available".

@@ -71,6 +71,12 @@ describe("Instagram OAuth callback", () => {
     expect(urls()[0]).toMatch(/^https:\/\/graph\.instagram\.com\/v[\d.]+\/access_token\?/);
     expect(urls()[1]).toMatch(/^https:\/\/graph\.instagram\.com\/v[\d.]+\/me\?/);
     expect(urls()[2]).toMatch(/^https:\/\/graph\.instagram\.com\/v[\d.]+\/ig1\/subscribed_apps$/);
+    // Button taps (opening DM, follow gate) only arrive with messaging_postbacks.
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).subscribed_fields).toEqual([
+      "comments",
+      "messages",
+      "messaging_postbacks",
+    ]);
     expect(mockPrisma.instagramAccount.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         instagramId: "ig1",
