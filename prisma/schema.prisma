@@ -445,3 +445,40 @@ model PostbackDelivery {
   id String @id
   createdAt DateTime @default(now())
 }
+
+/// A publish-post manifest (lib/publishing/instagram.ts) the worker publishes
+/// at publishAt. A row is claimed once (PENDING → PUBLISHING) and never retried
+/// automatically, so a crash mid-publish cannot post twice.
+model ScheduledPost {
+  id         String              @id @default(cuid())
+  label      String
+  publishAt  DateTime
+  status     ScheduledPostStatus @default(PENDING)
+  manifest   Json
+  result     Json?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  @@index([status, publishAt])
+}
+
+enum ScheduledPostStatus {
+  PENDING
+  PUBLISHING
+  DONE
+  FAILED
+  CANCELED
+}
+
+/// Long-lived Threads token (encrypted), refreshed after every scheduled post.
+model ThreadsAccount {
+  id             String    @id @default(cuid())
+  username       String    @unique
+  accessToken    String
+  tokenExpiresAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}

@@ -2,6 +2,7 @@ import { createDMWorker } from "@/lib/queue/dm-worker";
 import { recordWorkerHeartbeat } from "@/lib/ops/worker-health";
 import { reconcileComments } from "@/lib/polling/comment-reconciler";
 import { attachPendingNextReels } from "@/lib/automation/attach-next-reel";
+import { publishDueScheduledPosts } from "@/lib/publishing/scheduler";
 import os from "node:os";
 
 const worker = createDMWorker();
@@ -48,10 +49,30 @@ async function poll() {
 setTimeout(() => void poll(), 10_000);
 const pollTimer = setInterval(() => void poll(), POLL_INTERVAL_MS);
 
+// Scheduled posts (scripts/schedule-post.ts). A Reel can take minutes to
+// process, so a run may outlast the interval; `publishing` keeps runs serial.
+const SCHEDULE_INTERVAL_MS = Number(process.env.SCHEDULE_POLL_INTERVAL_MS ?? 60_000);
+let publishing = false;
+async function publishScheduled() {
+  if (publishing) return;
+  publishing = true;
+  try {
+    const run = await publishDueScheduledPosts();
+    if (run.due > 0) console.log("[DM Worker] Scheduled posts:", run);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("[DM Worker] Scheduled posts failed:", message);
+  } finally {
+    publishing = false;
+  }
+}
+const scheduleTimer = setInterval(() => void publishScheduled(), SCHEDULE_INTERVAL_MS);
+
 async function shutdown(signal: string) {
   console.log(`[DM Worker] ${signal} received, closing worker`);
   clearInterval(heartbeatTimer);
   clearInterval(pollTimer);
+  clearInterval(scheduleTimer);
   await worker.close();
   process.exit(0);
 }
