@@ -1,5 +1,9 @@
 import { prisma } from "@/lib/db/client";
-import { manifestSchema, runManifest } from "@/lib/publishing/instagram";
+import { ExistingPostNotFoundError, manifestSchema, runManifest } from "@/lib/publishing/instagram";
+
+// Grace window when attaching a campaign to a manually scheduled IG post that
+// may appear on Graph API a few minutes after its scheduled time.
+const EXISTING_RETRY_WINDOW_MS = 20 * 60_000;
 
 /**
  * Publish every ScheduledPost whose time has come, oldest first, one at a time.
@@ -40,6 +44,17 @@ export async function publishDueScheduledPosts(now = new Date()) {
       done++;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (
+        error instanceof ExistingPostNotFoundError &&
+        now.getTime() - row.publishAt.getTime() < EXISTING_RETRY_WINDOW_MS
+      ) {
+        log(`waiting for existing post, will retry: ${message}`);
+        await prisma.scheduledPost.update({
+          where: { id },
+          data: { status: "PENDING", startedAt: null, error: message, result: { log: lines } },
+        });
+        continue;
+      }
       log(`failed: ${message}`);
       await prisma.scheduledPost.update({
         where: { id },

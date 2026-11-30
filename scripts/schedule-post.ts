@@ -31,7 +31,6 @@ async function add(argv: string[]) {
   const label = opt(argv, "--label");
   if (!file || !label) throw new Error("Usage: add <manifest.json> --label \"…\" --at \"YYYY-MM-DD HH:mm\" [--yes]");
   const manifest = manifestSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-  if (manifest.existing) throw new Error("Scheduling is for new posts; attach to existing posts with publish-post.ts");
 
   const base = opt(argv, "--at");
   const times: Partial<Record<Part, Date>> = {};
@@ -47,11 +46,12 @@ async function add(argv: string[]) {
     }
   }
 
-  // Same checks as a dry run of publish-post.ts.
-  await runManifest(manifest, { publish: false });
+  // Same checks as a dry run of publish-post.ts (deferring existing-post lookup
+  // because manually scheduled Instagram posts aren't live yet).
+  await runManifest(manifest, { publish: false, skipExistingLookup: Boolean(manifest.existing) });
 
   const last = Math.max(...rows.map((r) => r.publishAt.getTime()));
-  if (manifest.reel || manifest.carousel) {
+  if (manifest.reel || manifest.carousel || manifest.existing?.reel || manifest.existing?.carousel) {
     const account = await prisma.instagramAccount.findFirst({
       where: { username: manifest.account },
       orderBy: { connectedAt: "desc" },

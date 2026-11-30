@@ -40,4 +40,18 @@ describe("schedule plan", () => {
   it("refuses a part without a time", () => {
     expect(() => splitByTime(manifest, { reel: parseWib("2026-11-29 19:00") })).toThrow(/carousel/);
   });
+
+  it("supports scheduling a campaign attach for an existing manually scheduled reel", () => {
+    const existingManifest = manifestSchema.parse({
+      account: "acct",
+      existing: { reel: "latest", matchCaption: "HUTAN" },
+      campaign: { attachTo: ["reel"], name: "P-17 · HUTAN", keywords: ["HUTAN"], dmMessage: "hi" },
+    });
+    const at = parseWib("2026-12-01 08:02");
+    const rows = splitByTime(existingManifest, { reel: at });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].parts).toEqual(["reel"]);
+    expect(rows[0].manifest.existing).toEqual({ reel: "latest", matchCaption: "HUTAN" });
+    expect(rows[0].manifest.campaign).toMatchObject({ attachTo: ["reel"], name: "P-17 · HUTAN" });
+  });
 });

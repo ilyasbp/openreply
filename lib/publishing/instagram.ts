@@ -61,8 +61,14 @@ export const manifestSchema = z
       .optional(),
     // Posts already on the account (posted by hand) to attach the campaign to:
     // a permalink, or "latest" for the newest post of that kind.
+    // Optional matchCaption guards "latest" against attaching to an older post
+    // when a manually scheduled Instagram post goes live a few minutes late.
     existing: z
-      .object({ reel: z.string().min(1).optional(), carousel: z.string().min(1).optional() })
+      .object({
+        reel: z.string().min(1).optional(),
+        carousel: z.string().min(1).optional(),
+        matchCaption: z.string().min(1).optional(),
+      })
       .optional(),
     // postId, postUrl and the trigger mode are filled in from the published post.
     campaign: z
@@ -106,6 +112,13 @@ function campaignInput(manifest: Manifest, post: Published) {
   });
 }
 
+export class ExistingPostNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ExistingPostNotFoundError";
+  }
+}
+
 const shortcode = (url: string) => url.match(/instagram\.com\/(?:p|reel|reels)\/([^/?#]+)/)?.[1];
 
 async function findExisting(
@@ -113,16 +126,25 @@ async function findExisting(
   igUserId: string,
   kind: "reel" | "carousel",
   ref: string,
-  log: Log
+  log: Log,
+  matchCaption?: string
 ): Promise<Published> {
   const media = await getUserMedia(auth, 50, igUserId);
   const isKind = (m: (typeof media)[number]) =>
     kind === "reel" ? m.media_product_type === "REELS" : m.media_type === "CAROUSEL_ALBUM";
+  const needle = matchCaption?.toLowerCase();
+  const matchesCaption = (m: (typeof media)[number]) =>
+    !needle || (m.caption ?? "").toLowerCase().includes(needle);
   const found =
     ref === "latest"
-      ? media.filter(isKind).sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0]
+      ? media
+          .filter((m) => isKind(m) && matchesCaption(m))
+          .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0]
       : media.find((m) => m.permalink && shortcode(m.permalink) === shortcode(ref));
-  if (!found?.permalink) throw new Error(`No ${kind} found for ${ref} among the last 50 posts`);
+  if (!found?.permalink) {
+    const hint = needle ? ` matching "${matchCaption}"` : "";
+    throw new ExistingPostNotFoundError(`No ${kind} found for ${ref}${hint} among the last 50 posts`);
+  }
   log(`${kind}: existing ${found.permalink} (${found.timestamp})`);
   return { kind, mediaId: found.id, permalink: found.permalink };
 }
@@ -172,7 +194,11 @@ async function publishCarousel(
  */
 export async function runManifest(
   manifest: Manifest,
-  { publish, log = console.log }: { publish: boolean; log?: Log }
+  {
+    publish,
+    log = console.log,
+    skipExistingLookup = false,
+  }: { publish: boolean; log?: Log; skipExistingLookup?: boolean }
 ): Promise<PublishResult> {
   const needsInstagram = Boolean(
     manifest.reel || manifest.carousel || manifest.existing?.reel || manifest.existing?.carousel
@@ -211,10 +237,20 @@ export async function runManifest(
   if (manifest.threads) log(`threads: @${(await getThreadsToken(log)).username}, token OK`);
 
   // Read-only, so it runs in a dry run too and shows which post would get the campaign.
+  // Skipped when scheduling a future attach to a manually scheduled IG post that isn't live yet.
   const published: Published[] = [];
-  for (const kind of ["reel", "carousel"] as const) {
-    const ref = manifest.existing?.[kind];
-    if (ref) published.push(await findExisting(auth!, account!.instagramId, kind, ref, log));
+  if (!skipExistingLookup) {
+    for (const kind of ["reel", "carousel"] as const) {
+      const ref = manifest.existing?.[kind];
+      if (ref) {
+        published.push(
+          await findExisting(auth!, account!.instagramId, kind, ref, log, manifest.existing?.matchCaption)
+        );
+      }
+    }
+  } else if (manifest.existing?.reel || manifest.existing?.carousel) {
+    const hint = manifest.existing.matchCaption ? ` (matchCaption: "${manifest.existing.matchCaption}")` : "";
+    log(`existing: lookup deferred until scheduled time${hint}`);
   }
 
   if (!publish) return { published, campaigns: [] };

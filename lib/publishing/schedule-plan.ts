@@ -15,7 +15,9 @@ export function parseWib(value: string): Date {
 export function splitByTime(manifest: Manifest, times: Partial<Record<Part, Date>>) {
   const groups = new Map<number, Part[]>();
   for (const part of PARTS) {
-    if (!manifest[part]) continue;
+    const hasNew = Boolean(manifest[part]);
+    const hasExisting = part !== "threads" && Boolean(manifest.existing?.[part]);
+    if (!hasNew && !hasExisting) continue;
     const at = times[part];
     if (!at) throw new Error(`No time for the ${part}: pass --at or --${part}-at`);
     groups.set(at.getTime(), [...(groups.get(at.getTime()) ?? []), part]);
@@ -23,7 +25,17 @@ export function splitByTime(manifest: Manifest, times: Partial<Record<Part, Date
   const attachTo = manifest.campaign?.attachTo ?? [];
   return [...groups.entries()].map(([time, parts]) => {
     const row: Manifest = { account: manifest.account };
-    for (const part of parts) (row as Record<string, unknown>)[part] = manifest[part];
+    for (const part of parts) {
+      if (manifest[part]) {
+        (row as Record<string, unknown>)[part] = manifest[part];
+      } else if (part !== "threads" && manifest.existing?.[part]) {
+        row.existing = {
+          ...(row.existing ?? {}),
+          [part]: manifest.existing[part],
+          ...(manifest.existing.matchCaption ? { matchCaption: manifest.existing.matchCaption } : {}),
+        };
+      }
+    }
     const mine = attachTo.filter((kind) => parts.includes(kind));
     if (manifest.campaign && mine.length > 0) {
       // Split rows each carry one post, so keep the "(reel)"/"(carousel)" suffix
