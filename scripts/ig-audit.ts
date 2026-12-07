@@ -145,15 +145,15 @@ async function main() {
     let ins: Record<string, number | string> = {};
     const metrics = isReel
       ? [
-          "views",
-          "reach",
-          "saved",
-          "shares",
-          "likes",
-          "comments",
-          "total_interactions",
-          "ig_reels_avg_watch_time",
-        ]
+        "views",
+        "reach",
+        "saved",
+        "shares",
+        "likes",
+        "comments",
+        "total_interactions",
+        "ig_reels_avg_watch_time",
+      ]
       : ["views", "reach", "saved", "shares", "likes", "comments", "total_interactions"];
 
     try {
@@ -310,3 +310,4 @@ main()
     process.exitCode = 1;
   })
   .finally(() => prisma.$disconnect());
+
